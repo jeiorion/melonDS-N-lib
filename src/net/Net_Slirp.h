@@ -48,13 +48,20 @@ public:
 
     int SendPacket(u8* data, int len) noexcept override;
     void RecvCheck() noexcept override;
+
+    // Custom WFC server (IPv4 address in host byte order, 0 = disabled). When set, Nintendo WFC domains
+    // (*.nintendowifi.net) resolve to this server and HTTP connections to it (port 80) are redirected to
+    // kWfcHttpPort, so that the server can run without permission to bind privileged ports (e.g. on Android)
+    static void SetWfcServerOverride(u32 address) noexcept;
+    static u32 GetWfcServerOverride() noexcept;
+    static constexpr u16 kWfcHttpPort = 8080;
 private:
     static constexpr int PollListMax = 64;
     static const SlirpCb cb;
     static int SlirpCbGetREvents(int idx, void* opaque) noexcept;
     static int SlirpCbAddPoll(int fd, int events, void* opaque) noexcept;
     static ssize_t SlirpCbSendPacket(const void* buf, size_t len, void* opaque) noexcept;
-    void HandleDNSFrame(u8* data, int len) noexcept;
+    void HandleDNSFrame(u8* data, int len, u32 serverip) noexcept;
 
     Platform::SendPacketCallback Callback;
     pollfd PollList[PollListMax] {};

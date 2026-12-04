@@ -18,6 +18,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <atomic>
 #include "Net.h"
 #include "Net_Slirp.h"
 #include "FIFO.h"
@@ -31,6 +32,7 @@
 	#include <sys/socket.h>
 	#include <netdb.h>
 	#include <poll.h>
+	#include <strings.h>
 	#include <time.h>
 #endif
 
@@ -46,6 +48,53 @@ const u32 kDNSIP    = kSubnet | 0x02;
 const u32 kClientIP = kSubnet | 0x10;
 
 const u8 kServerMAC[6] = {0x00, 0xAB, 0x33, 0x28, 0x99, 0x44};
+
+static std::atomic<u32> WfcServerOverride {0};
+
+void Net_Slirp::SetWfcServerOverride(u32 address) noexcept
+{
+    WfcServerOverride.store(address, std::memory_order_relaxed);
+}
+
+u32 Net_Slirp::GetWfcServerOverride() noexcept
+{
+    return WfcServerOverride.load(std::memory_order_relaxed);
+}
+
+// Replaces a TCP port in an IPv4 ethernet frame, updating the TCP checksum incrementally (RFC 1624).
+// dst selects the destination port (true) or the source port (false). Returns false if the frame is not TCP/IPv4
+static bool ReplaceTCPPort(u8* data, int len, bool dst, u16 expectedPort, u16 newPort)
+{
+    if (len < 0xE + 20) return false;
+    if (ntohs(*(u16*)&data[0xC]) != 0x800) return false;
+    u8* ipheader = &data[0xE];
+    if (ipheader[9] != 0x06) return false;
+    int ihl = (ipheader[0] & 0xF) * 4;
+    if (len < 0xE + ihl + 20) return false;
+
+    u8* tcpheader = &ipheader[ihl];
+    u16* port = (u16*)&tcpheader[dst ? 2 : 0];
+    if (ntohs(*port) != expectedPort) return false;
+
+    u16* checksum = (u16*)&tcpheader[16];
+    u16 oldValue = *port;
+    u16 newValue = htons(newPort);
+    u32 sum = (u16)~*checksum;
+    sum += (u16)~oldValue;
+    sum += newValue;
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    *checksum = (u16)~sum;
+    *port = newValue;
+    return true;
+}
+
+static bool EndsWithIgnoreCase(const char* str, const char* suffix)
+{
+    size_t strLen = strlen(str);
+    size_t suffixLen = strlen(suffix);
+    if (suffixLen > strLen) return false;
+    return strcasecmp(str + strLen - suffixLen, suffix) == 0;
+}
 
 #ifdef __WIN32__
 
@@ -84,6 +133,21 @@ ssize_t Net_Slirp::SlirpCbSendPacket(const void* buf, size_t len, void* opaque) 
     Net_Slirp& self = *static_cast<Net_Slirp*>(opaque);
     if (self.Callback)
     {
+        u32 wfcServer = GetWfcServerOverride();
+        const u8* frame = (const u8*)buf;
+        if (wfcServer != 0 && len >= 0xE + 20 && ntohs(*(const u16*)&frame[0xC]) == 0x800
+            && ntohl(*(const u32*)&frame[0xE + 12]) == wfcServer)
+        {
+            // Answers from the redirected HTTP port must look like they come from port 80
+            u8 copy[2048];
+            memcpy(copy, buf, len);
+            if (ReplaceTCPPort(copy, (int)len, false, kWfcHttpPort, 80))
+            {
+                self.Callback(copy, (int)len);
+                return len;
+            }
+        }
+
         self.Callback((const u8*)buf, len);
     }
 
@@ -208,7 +272,7 @@ void FinishUDPFrame(u8* data, int len)
     *(u16*)&udpheader[6] = htons(tmp);
 }
 
-void Net_Slirp::HandleDNSFrame(u8* data, int len) noexcept
+void Net_Slirp::HandleDNSFrame(u8* data, int len, u32 serverip) noexcept
 {
     u8* ipheader = &data[0xE];
     u8* udpheader = &data[0x22];
@@ -250,7 +314,7 @@ void Net_Slirp::HandleDNSFrame(u8* data, int len) noexcept
     *out++ = 0x80; // TTL
     *out++ = 0x11; // protocol (UDP)
     *(u16*)out = 0; out += 2; // checksum
-    *(u32*)out = htonl(kDNSIP); out += 4; // source IP
+    *(u32*)out = htonl(serverip); out += 4; // source IP (the DNS server the request was sent to)
     *(u32*)out = htonl(srcip); out += 4; // destination IP
 
     // UDP
@@ -322,7 +386,13 @@ void Net_Slirp::HandleDNSFrame(u8* data, int len) noexcept
 
 		memset(&dns_hint, 0, sizeof(dns_hint));
 		dns_hint.ai_family = AF_INET; // TODO: other address types (INET6, etc)
-		if (getaddrinfo(domainname, "0", &dns_hint, &dns_res) == 0)
+		u32 wfcServer = GetWfcServerOverride();
+		if (wfcServer != 0 && EndsWithIgnoreCase(domainname, "nintendowifi.net"))
+		{
+		    addr_res = htonl(wfcServer);
+		    printf(" -> custom WFC server");
+		}
+		else if (getaddrinfo(domainname, "0", &dns_hint, &dns_res) == 0)
         {
             struct addrinfo* p = dns_res;
             while (p)
@@ -380,14 +450,22 @@ int Net_Slirp::SendPacket(u8* data, int len) noexcept
     if (ethertype == 0x800)
     {
         u8 protocol = data[0x17];
+        u32 dstip = ntohl(*(u32*)&data[0x1E]);
+        u32 wfcServer = GetWfcServerOverride();
         if (protocol == 0x11) // UDP
         {
             u16 dstport = ntohs(*(u16*)&data[0x24]);
-            if (dstport == 53 && htonl(*(u32*)&data[0x1E]) == kDNSIP) // DNS
+            // With a custom WFC server, DNS requests are answered locally whatever server they are sent to, in case
+            // the firmware has a DNS server configured manually
+            if (dstport == 53 && (dstip == kDNSIP || wfcServer != 0)) // DNS
             {
-                HandleDNSFrame(data, len);
+                HandleDNSFrame(data, len, dstip);
                 return len;
             }
+        }
+        else if (protocol == 0x06 && wfcServer != 0 && dstip == wfcServer) // TCP to the custom WFC server
+        {
+            ReplaceTCPPort(data, len, true, 80, kWfcHttpPort);
         }
     }
 
