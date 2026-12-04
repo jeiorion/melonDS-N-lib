@@ -94,6 +94,12 @@ public:
     int GetNumPlayers() { return NumPlayers; }
     int GetMaxPlayers() { return MaxPlayers; }
 
+    // Network timing tolerances (Android). recvTimeout: how long to wait for an MP frame (desktop default 25ms).
+    // staleThreshold: how long a received packet may wait in the queue before being discarded (desktop default 16ms).
+    // Higher values tolerate more network latency/jitter and slower frames (e.g. phones on Wi-Fi), at the cost of
+    // longer stalls when packets are lost. These are local settings: they do not affect the protocol
+    void SetTimings(int recvTimeout, int staleThreshold) { MPRecvTimeout = recvTimeout; MPStaleThreshold = staleThreshold; }
+
     void Process() override;
 
     void Begin(int inst) override;
@@ -131,6 +137,7 @@ private:
     u16 ConnectedBitmask;
 
     int MPRecvTimeout;
+    int MPStaleThreshold;
     int LastHostID;
     ENetPeer* LastHostPeer;
     std::queue<ENetPacket*> RXQueue;

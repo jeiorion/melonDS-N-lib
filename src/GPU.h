@@ -514,6 +514,17 @@ public:
 
     void StartFrame() noexcept;
     void FinishFrame(u32 lines) noexcept;
+
+    // Frameskip (Android). The frontend requests skipping before running a frame; the request is latched when the 3D
+    // rendering of the next frame would start (VCount 215), so the skip applies to the NEXT frame: its 3D rasterization
+    // and 2D drawing are skipped and the framebuffers are not swapped (the previous image stays in the front buffer).
+    // Emulation (CPU, timing, audio, geometry) is not affected. Frames are never skipped while display capture is
+    // enabled or with an accelerated 3D renderer.
+    void SetFrameSkipRequested(bool skip) noexcept { FrameSkipRequested = skip; }
+    // Whether the frame that just finished was skipped (its image was not drawn)
+    [[nodiscard]] bool IsFrameSkipped() const noexcept { return SkipCurrentFrame; }
+    // Called when the 3D renderer restarts a frame on its own (it starts rendering regardless of frameskip)
+    void OnRender3DRestarted() noexcept { SkipCurrentFrame = false; SkipNextFrame = false; }
     void BlankFrame() noexcept;
     void StartScanline(u32 line) noexcept;
     void StartHBlank(u32 line) noexcept;
@@ -583,6 +594,11 @@ public:
 
     int FrontBuffer = 0;
     std::unique_ptr<u32[]> Framebuffer[2][2] {};
+
+    // Frameskip state, see SetFrameSkipRequested(). Not part of the hardware state, don't serialize
+    bool FrameSkipRequested = false;
+    bool SkipNextFrame = false;
+    bool SkipCurrentFrame = false;
 
     GPU2D::Unit GPU2D_A;
     GPU2D::Unit GPU2D_B;

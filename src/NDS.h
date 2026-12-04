@@ -527,6 +527,13 @@ protected:
     u64 FrameStartTimestamp;
     u64 NextTarget();
     u64 NextTargetSleep();
+    // Maximum number of system cycles the ARM9 and ARM7 run before being synchronized. Larger values are faster but
+    // less accurate (scheduled hardware events are always serviced on time regardless of this value)
+    s32 MaxIterationCycles = 64;
+public:
+    void SetMaxIterationCycles(s32 cycles) noexcept { MaxIterationCycles = cycles < 16 ? 16 : (cycles > 4096 ? 4096 : cycles); }
+    s32 GetMaxIterationCycles() const noexcept { return MaxIterationCycles; }
+protected:
     void CheckKeyIRQ(u32 cpu, u32 oldkey, u32 newkey);
     void Reschedule(u64 target);
     void RunSystemSleep(u64 timestamp);

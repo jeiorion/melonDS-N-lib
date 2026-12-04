@@ -827,7 +827,7 @@ u64 NDS::NextTarget()
         mask >>= 1;
     }
 
-    u64 max = SysTimestamp + kMaxIterationCycles;
+    u64 max = SysTimestamp + MaxIterationCycles;
 
     if (minEvent < max + kIterationCycleMargin)
         return minEvent;

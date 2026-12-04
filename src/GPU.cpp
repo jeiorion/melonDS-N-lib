@@ -122,6 +122,9 @@ void GPU::Reset() noexcept
     VCount = 0;
     NextVCount = -1;
     TotalScanlines = 0;
+    // the 3D renderer is reset (and starts rendering) too, so nothing is skipped
+    SkipNextFrame = false;
+    SkipCurrentFrame = false;
 
     DispStat[0] = 0;
     DispStat[1] = 0;
@@ -216,6 +219,13 @@ void GPU::Stop() noexcept
 void GPU::DoSavestate(Savestate* file) noexcept
 {
     file->Section("GPUG");
+
+    if (!file->Saving)
+    {
+        // after loading, rendering resumes normally
+        SkipNextFrame = false;
+        SkipCurrentFrame = false;
+    }
 
     file->Var16(&VCount);
     file->Var32(&NextVCount);
@@ -872,6 +882,20 @@ void GPU::StartFrame() noexcept
     RunFIFO = GPU2D_A.UsesFIFO() || NDS.DMAsInMode(0, 0x04);
 
     TotalScanlines = 0;
+    SkipCurrentFrame = SkipNextFrame;
+    SkipNextFrame = false;
+
+    // the game enabled display capture after the skip was decided: the frame must be drawn after all (otherwise the
+    // capture would never happen and games waiting for it to complete could hang), so render its 3D now
+    if (SkipCurrentFrame && (GPU2D_A.CaptureCnt & (1<<31)))
+    {
+        SkipCurrentFrame = false;
+        GPU3D.VCount215(*this);
+        // sprites for line 0 are normally pre-rendered at line 262, which was skipped
+        GPU2D_Renderer->DrawSprites(0, &GPU2D_A);
+        GPU2D_Renderer->DrawSprites(0, &GPU2D_B);
+    }
+
     StartScanline(0);
 }
 
@@ -884,14 +908,15 @@ void GPU::StartHBlank(u32 line) noexcept
     {
         // draw
         // note: this should start 48 cycles after the scanline start
-        if (line < 192)
+        // (skipped frames are not drawn: their 3D was not rendered either, see SetFrameSkipRequested())
+        if (line < 192 && !SkipCurrentFrame)
         {
             GPU2D_Renderer->DrawScanline(line, &GPU2D_A);
             GPU2D_Renderer->DrawScanline(line, &GPU2D_B);
         }
 
         // sprites are pre-rendered one scanline in advance
-        if (line < 191)
+        if (line < 191 && !SkipCurrentFrame)
         {
             GPU2D_Renderer->DrawSprites(line+1, &GPU2D_A);
             GPU2D_Renderer->DrawSprites(line+1, &GPU2D_B);
@@ -901,12 +926,23 @@ void GPU::StartHBlank(u32 line) noexcept
     }
     else if (VCount == 215)
     {
-        GPU3D.VCount215(*this);
+        // decide now whether the next frame is skipped: this is when its 3D rendering starts
+        SkipNextFrame = FrameSkipRequested
+            && !GPU3D.IsRendererAccelerated()
+            && !(GPU2D_A.CaptureCnt & (1<<31));
+
+        if (SkipNextFrame)
+            GPU3D.ForceRerender = true; // the 3D buffer will be stale, don't take the "identical frame" shortcut
+        else
+            GPU3D.VCount215(*this);
     }
     else if (VCount == 262)
     {
-        GPU2D_Renderer->DrawSprites(0, &GPU2D_A);
-        GPU2D_Renderer->DrawSprites(0, &GPU2D_B);
+        if (!SkipNextFrame)
+        {
+            GPU2D_Renderer->DrawSprites(0, &GPU2D_A);
+            GPU2D_Renderer->DrawSprites(0, &GPU2D_B);
+        }
     }
 
     if (DispStat[0] & (1<<4)) NDS.SetIRQ(0, IRQ_HBlank);
@@ -920,8 +956,12 @@ void GPU::StartHBlank(u32 line) noexcept
 
 void GPU::FinishFrame(u32 lines) noexcept
 {
-    FrontBuffer = FrontBuffer ? 0 : 1;
-    AssignFramebuffers();
+    // a skipped frame was not drawn: keep showing the previous one
+    if (!SkipCurrentFrame)
+    {
+        FrontBuffer = FrontBuffer ? 0 : 1;
+        AssignFramebuffers();
+    }
 
     TotalScanlines = lines;
 
@@ -1020,7 +1060,9 @@ void GPU::StartScanline(u32 line) noexcept
             // texture memory anyway and only update it before the start
             //of the next frame.
             // So we can give the rasteriser a bit more headroom
-            GPU3D.VCount144(*this);
+            // (a skipped frame had no 3D rendering to wait for)
+            if (!SkipCurrentFrame)
+                GPU3D.VCount144(*this);
 
             // VBlank
             DispStat[0] |= (1<<0);

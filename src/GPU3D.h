@@ -272,6 +272,9 @@ public:
     u32 RenderClearAttr2 = 0;
 
     bool RenderFrameIdentical = false; // not part of the hardware state, don't serialize
+    // Set when a frame is skipped (frameskip): the renderer's buffers no longer match the last flushed frame, so the
+    // next frame must be rendered even if it is identical. Not part of the hardware state, don't serialize
+    bool ForceRerender = false;
 
     bool AbortFrame = false;
 

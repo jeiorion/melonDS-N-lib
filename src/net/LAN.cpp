@@ -96,6 +96,7 @@ LAN::LAN() noexcept : Inited(false)
     ConnectedBitmask = 0;
 
     MPRecvTimeout = 25;
+    MPStaleThreshold = 16;
     LastHostID = -1;
     LastHostPeer = nullptr;
 
@@ -811,7 +812,7 @@ void LAN::ProcessLAN(int type)
         MPPacketHeader* header = (MPPacketHeader*)&enetpacket->data[0];
         u32 packettime = header->Magic;
 
-        if ((packettime > time_last) || (packettime < (time_last - 16)))
+        if ((packettime > time_last) || (packettime < (time_last - MPStaleThreshold)))
         {
             RXQueue.pop();
             enet_packet_destroy(enetpacket);

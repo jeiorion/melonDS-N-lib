@@ -2434,6 +2434,8 @@ void GPU3D::VCount144(GPU& gpu) noexcept
 
 void GPU3D::RestartFrame(GPU& gpu) noexcept
 {
+    // the renderer starts rendering right away: frames must not be skipped now
+    gpu.OnRender3DRestarted();
     CurrentRenderer->RestartFrame(gpu);
 }
 

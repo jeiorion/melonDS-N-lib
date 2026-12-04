@@ -1748,7 +1748,8 @@ void SoftRenderer::RenderFrame(GPU& gpu)
     bool textureChanged = gpu.MakeVRAMFlat_TextureCoherent(textureDirty);
     bool texPalChanged = gpu.MakeVRAMFlat_TexPalCoherent(texPalDirty);
 
-    FrameIdentical = !(textureChanged || texPalChanged) && gpu.GPU3D.RenderFrameIdentical;
+    FrameIdentical = !(textureChanged || texPalChanged) && gpu.GPU3D.RenderFrameIdentical && !gpu.GPU3D.ForceRerender;
+    gpu.GPU3D.ForceRerender = false;
 
     if (RenderThreadRunning.load(std::memory_order_relaxed))
     {
