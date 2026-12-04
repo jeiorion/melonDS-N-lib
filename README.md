@@ -1,3 +1,8 @@
+> **melonDS N-lib**: el núcleo de [melonDS N](https://github.com/jeiorion/melonDS-N), una versión **no oficial** de
+> melonDS para Android, sin relación con sus autores. Añade el *frameskip*, la sincronización de CPU configurable y
+> el soporte de un servidor WFC propio (`src/net/Net_Slirp.cpp`). Basado en
+> [melonDS-android-lib](https://github.com/rafaelvcaetano/melonDS-android-lib) de Rafael Caetano. Licencia GPL-3.0.
+
 # melonDS Android
 
 Android port of the DS emulator, melonDS.
