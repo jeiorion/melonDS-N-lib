@@ -2,6 +2,8 @@
 > melonDS para Android, sin relación con sus autores. Añade el *frameskip*, la sincronización de CPU configurable y
 > el soporte de un servidor WFC propio (`src/net/Net_Slirp.cpp`). Basado en
 > [melonDS-android-lib](https://github.com/rafaelvcaetano/melonDS-android-lib) de Rafael Caetano. Licencia GPL-3.0.
+>
+> Los cambios de melonDS N-lib se hicieron con asistencia de IA.
 
 # melonDS Android
 
